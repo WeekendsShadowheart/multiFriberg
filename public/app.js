@@ -66,7 +66,7 @@ const statusLabels = {
 const reasonLabels = {
   correct: "命中答案",
   timeout: "时间耗尽，本局平局",
-  exhausted: "所有机会用尽，本局平局"
+  exhausted: "所有玩家已投降或用尽机会，本局平局"
 };
 
 const botDifficultyLabels = {
@@ -233,7 +233,12 @@ function isRemoteGuessUpdate(previousState, nextState) {
     (player) => player.id === previousState.me
   );
   const nextMe = nextState.players.find((player) => player.id === nextState.me);
-  if (!previousMe || !nextMe || previousMe.attempts !== nextMe.attempts) {
+  if (
+    !previousMe ||
+    !nextMe ||
+    previousMe.attempts !== nextMe.attempts ||
+    previousMe.surrendered !== nextMe.surrendered
+  ) {
     return false;
   }
 
@@ -268,12 +273,16 @@ function isRemoteGuessUpdate(previousState, nextState) {
     (spectator) =>
       previousSpectators.get(spectator.id) === spectator.connected
   );
-  const remoteGuessChanged = nextState.players.some((player) => {
+  const remoteActivityChanged = nextState.players.some((player) => {
     if (player.id === nextState.me) return false;
-    return previousPlayers.get(player.id)?.attempts !== player.attempts;
+    const previous = previousPlayers.get(player.id);
+    return (
+      previous?.attempts !== player.attempts ||
+      previous?.surrendered !== player.surrendered
+    );
   });
 
-  return stablePlayers && stableSpectators && remoteGuessChanged;
+  return stablePlayers && stableSpectators && remoteActivityChanged;
 }
 
 function patchRemoteGuessUpdate(state) {
@@ -294,12 +303,12 @@ function renderEntry() {
         <p class="eyebrow">实时职业选手竞猜</p>
         <h1>CS 选手对决</h1>
         <p class="entry-copy">
-          <b>读懂履历，抢先锁定答案。</b>2–4 人同房竞技，每局 90 秒，每人 8 次机会。
+          <b>读懂履历，抢先锁定答案。</b>2–6 人同房竞技，房主自定义单局时长，每人 8 次机会。
         </p>
         <div class="rule-strip" aria-label="游戏规则">
-          <span><b>90</b> 秒</span>
+          <span><b>90</b> 秒默认</span>
           <span><b>8</b> 次猜测</span>
-          <span><b>2–4</b> 人</span>
+          <span><b>2–6</b> 人</span>
           <span><b>Bo3 / 5 / 7</b></span>
         </div>
       </div>
@@ -582,7 +591,10 @@ function renderScoreboard(state) {
         <span>BO${state.settings.bestOf}</span>
         <b>${difficulty.label} · 先到 ${state.settings.winsNeeded} 胜</b>
       </div>
-      <div class="score-players">
+      <div
+        class="score-players"
+        style="--score-player-count:${Math.max(1, state.players.length)}"
+      >
         ${state.players
           .map(
             (player) => `
@@ -654,10 +666,35 @@ function renderLobby(state) {
               .join("")}
           </div>
         </div>
+        <div class="setting-row">
+          <div>
+            <h2>单局时长</h2>
+            <p>可设为 15–600 秒；未修改时默认 90 秒。</p>
+          </div>
+          ${
+            state.isHost
+              ? `
+                <form class="duration-control" id="round-duration-form">
+                  <label for="round-seconds">秒数</label>
+                  <input
+                    id="round-seconds"
+                    name="roundSeconds"
+                    type="number"
+                    min="15"
+                    max="600"
+                    step="1"
+                    value="${state.settings.roundSeconds}"
+                    required
+                  >
+                  <button class="button button-secondary" type="submit">应用</button>
+                </form>
+              `
+              : `<b class="duration-value">${state.settings.roundSeconds} 秒</b>`
+          }
+        </div>
         <div class="fixed-rules">
-          <div><span>回合时间</span><b>90 秒</b></div>
           <div><span>每人机会</span><b>8 次</b></div>
-          <div><span>房间人数</span><b>2–4 人</b></div>
+          <div><span>房间人数</span><b>2–6 人</b></div>
         </div>
         ${state.isHost ? renderBotControls(state) : ""}
         ${
@@ -680,13 +717,13 @@ function renderLobby(state) {
         <div class="section-heading">
           <div>
             <p class="section-label">玩家</p>
-            <h2>${state.players.length} / 4 已加入</h2>
+            <h2>${state.players.length} / 6 已加入</h2>
           </div>
           <span class="room-code-chip">${escapeHtml(state.code)}</span>
         </div>
         <div class="roster-list">
           ${state.players.map((player) => renderRosterPlayer(player, state)).join("")}
-          ${Array.from({ length: 4 - state.players.length }, () => `
+          ${Array.from({ length: 6 - state.players.length }, () => `
             <div class="roster-player empty">
               <span class="empty-avatar"></span>
               <div><b>空位</b><small>等待玩家加入</small></div>
@@ -700,7 +737,7 @@ function renderLobby(state) {
 
 function renderBotControls(state) {
   const available = Object.entries(botDifficultyLabels);
-  const disabled = state.players.length >= 4;
+  const disabled = state.players.length >= 6;
   return `
     <form class="bot-controls" id="bot-form">
       <div>
@@ -821,7 +858,7 @@ function renderSpectatorGame(state) {
                     <h3>${escapeHtml(player.name)}</h3>
                     ${player.isBot ? `<em>机器人</em>` : ""}
                   </div>
-                  <span>${player.attempts} / ${state.settings.maxGuesses}</span>
+                  <span>${player.surrendered ? "已投降" : `${player.attempts} / ${state.settings.maxGuesses}`}</span>
                 </div>
                 ${renderGuessTable(player, "尚未提交猜测")}
               </section>
@@ -841,8 +878,12 @@ function renderTimer(state, me = getMe()) {
         me
           ? `
             <div class="attempt-counter">
-              <span>剩余机会</span>
-              <b>${me.guessesRemaining}<small> / ${state.settings.maxGuesses}</small></b>
+              <span>${me.surrendered ? "本局状态" : "剩余机会"}</span>
+              ${
+                me.surrendered
+                  ? "<b class=\"is-surrendered\">已投降</b>"
+                  : `<b>${me.guessesRemaining}<small> / ${state.settings.maxGuesses}</small></b>`
+              }
             </div>
           `
           : ""
@@ -852,37 +893,55 @@ function renderTimer(state, me = getMe()) {
         id="round-timer"
         style="--timer-progress:${stopped ? 0 : 1}"
       >
-        <div><b id="timer-value">${stopped ? "00" : "90"}</b><span>SEC</span></div>
+        <div><b id="timer-value">${stopped ? "00" : state.settings.roundSeconds}</b><span>SEC</span></div>
       </div>
     </div>
   `;
 }
 
 function renderGuessControl(state, me) {
-  const disabled = state.phase !== "playing" || me.guessesRemaining <= 0;
+  const surrendered = Boolean(me.surrendered);
+  const disabled =
+    state.phase !== "playing" || surrendered || me.guessesRemaining <= 0;
   return `
-    <form class="guess-control" id="guess-form">
-      <div class="search-wrap">
-        <label for="player-search">输入职业选手 ID</label>
-        <input
-          id="player-search"
-          name="player"
-          value="${escapeHtml(draftGuess)}"
-          autocomplete="off"
-          placeholder="${disabled ? "本局不可继续猜测" : "例如：输入 t 查找 Twistzz"}"
-          aria-autocomplete="list"
-          aria-controls="suggestions"
-          ${disabled ? "disabled" : ""}
-        >
-        <div class="suggestions ${suggestions.length && !disabled ? "is-open" : ""}" id="suggestions" role="listbox">
-          ${suggestions.map((player, index) => renderSuggestion(player, index)).join("")}
+    <div class="round-actions">
+      <form class="guess-control" id="guess-form">
+        <div class="search-wrap">
+          <label for="player-search">输入职业选手 ID</label>
+          <input
+            id="player-search"
+            name="player"
+            value="${escapeHtml(draftGuess)}"
+            autocomplete="off"
+            placeholder="${surrendered ? "你已投降本局" : disabled ? "本局不可继续猜测" : "例如：输入 t 查找 Twistzz"}"
+            aria-autocomplete="list"
+            aria-controls="suggestions"
+            ${disabled ? "disabled" : ""}
+          >
+          <div class="suggestions ${suggestions.length && !disabled ? "is-open" : ""}" id="suggestions" role="listbox">
+            ${suggestions.map((player, index) => renderSuggestion(player, index)).join("")}
+          </div>
         </div>
-      </div>
-      <button class="button button-primary guess-button" type="submit" ${disabled ? "disabled" : ""}>
-        提交猜测
+        <button class="button button-primary guess-button" type="submit" ${disabled ? "disabled" : ""}>
+          提交猜测
+        </button>
+      </form>
+      <button
+        class="button button-danger surrender-button"
+        id="surrender-round"
+        type="button"
+        ${state.phase !== "playing" || surrendered ? "disabled" : ""}
+      >
+        ${surrendered ? "已投降" : "投降本局"}
       </button>
-    </form>
-    ${me.guessesRemaining <= 0 && state.phase === "playing" ? `<p class="input-note">机会已用完，等待本局结束。</p>` : ""}
+    </div>
+    ${
+      surrendered && state.phase === "playing"
+        ? `<p class="input-note">你已退出本局，其他玩家仍可继续猜测；下一局会自动恢复。</p>`
+        : me.guessesRemaining <= 0 && state.phase === "playing"
+          ? `<p class="input-note">机会已用完，等待本局结束。</p>`
+          : ""
+    }
   `;
 }
 
@@ -984,7 +1043,9 @@ function renderIntelPlayer(player, state) {
           <span class="player-swatch" style="--player-color:${player.color}"></span>
           <b>${escapeHtml(player.name)}${isMe ? " · 你" : ""}</b>
         </div>
-        <span>${player.attempts} / ${state.settings.maxGuesses}</span>
+        <span class="${player.surrendered ? "is-surrendered" : ""}">
+          ${player.surrendered ? "已投降" : `${player.attempts} / ${state.settings.maxGuesses}`}
+        </span>
       </div>
       <div class="intel-guesses">
         ${
@@ -993,7 +1054,7 @@ function renderIntelPlayer(player, state) {
                 .slice(0, 8)
                 .map((guess) => renderIntelGuess(guess, isMe))
                 .join("")
-            : `<div class="intel-empty">尚未提交猜测</div>`
+            : `<div class="intel-empty">${player.surrendered ? "本局已投降" : "尚未提交猜测"}</div>`
         }
       </div>
     </div>
@@ -1123,7 +1184,11 @@ function bindEvents() {
   document.querySelector("#start-game")?.addEventListener("click", startGame);
   document.querySelector("#rematch")?.addEventListener("click", startGame);
   document.querySelector("#guess-form")?.addEventListener("submit", submitGuess);
+  document.querySelector("#surrender-round")?.addEventListener("click", surrenderRound);
   document.querySelector("#bot-form")?.addEventListener("submit", addBot);
+  document
+    .querySelector("#round-duration-form")
+    ?.addEventListener("submit", updateRoundSeconds);
   document.querySelectorAll("[data-bot-id]").forEach((button) => {
     button.addEventListener("click", () => removeBot(button.dataset.botId));
   });
@@ -1298,6 +1363,22 @@ async function updateDifficulty(event) {
   }
 }
 
+async function updateRoundSeconds(event) {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  try {
+    await emitAck("room:settings", {
+      code: roomState.code,
+      sessionId,
+      roundSeconds: Number(form.get("roundSeconds"))
+    });
+    toast("单局时长已更新", "success");
+  } catch (error) {
+    toast(error.message);
+    render();
+  }
+}
+
 async function addBot(event) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
@@ -1419,6 +1500,23 @@ async function submitGuess(event) {
     selectedPlayer = null;
     suggestions = [];
     render();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function surrenderRound() {
+  if (!window.confirm("确认投降本局？你将无法继续猜测，但其他玩家可以继续。")) {
+    return;
+  }
+  try {
+    await emitAck("round:surrender", {
+      code: roomState.code,
+      sessionId
+    });
+    draftGuess = "";
+    selectedPlayer = null;
+    suggestions = [];
   } catch (error) {
     toast(error.message);
   }

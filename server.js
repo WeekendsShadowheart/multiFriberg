@@ -235,6 +235,18 @@ io.on("connection", (socket) => {
     }
   });
 
+  socket.on("round:surrender", (payload = {}, ack) => {
+    try {
+      const room = game.surrenderRound(payload);
+      broadcastRoom(room);
+      ack?.({ ok: true });
+    } catch (error) {
+      const room = game.rooms.get(String(payload.code || "").toUpperCase());
+      if (room) broadcastRoom(room);
+      ackError(ack, error);
+    }
+  });
+
   socket.on("room:leave", (payload = {}, ack) => {
     try {
       const room = game.leaveRoom(payload);

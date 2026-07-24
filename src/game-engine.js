@@ -3,11 +3,13 @@ import { countryRegion } from "./countries.js";
 import { canonicalTeamKey, canonicalTeamName } from "./teams.js";
 
 export const ALLOWED_BEST_OF = new Set([3, 5, 7]);
-export const MAX_PLAYERS = 4;
+export const MAX_PLAYERS = 6;
 export const MAX_SPECTATORS = 32;
 export const MIN_PLAYERS = 2;
 export const MAX_GUESSES = 8;
 export const ROUND_SECONDS = 90;
+export const MIN_ROUND_SECONDS = 15;
+export const MAX_ROUND_SECONDS = 600;
 export const ROUND_REVEAL_SECONDS = 6;
 export const EMPTY_ROOM_GRACE_MS = 3 * 60 * 1000;
 export const BOT_FINAL_WINDOW_MS = 10 * 1000;
@@ -43,7 +45,14 @@ export const BOT_DIFFICULTIES = Object.freeze({
 });
 
 const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const PLAYER_COLORS = ["#f5c451", "#42d3ba", "#ff6b5f", "#68a9ff"];
+const PLAYER_COLORS = [
+  "#f5c451",
+  "#42d3ba",
+  "#ff6b5f",
+  "#68a9ff",
+  "#b98cff",
+  "#ff9f43"
+];
 const BOT_GUESS_DELAY_MIN_MS = 5_000;
 const BOT_GUESS_DELAY_RANGE_MS = 7_000;
 const COMPARISON_FIELDS = [
@@ -130,6 +139,20 @@ function verifyPassword(value, record) {
 
 function normalizeRoomCode(value) {
   return String(value ?? "").toUpperCase().replace(/[^A-Z2-9]/g, "").slice(0, 6);
+}
+
+function normalizeRoundSeconds(value) {
+  const seconds = Number(value);
+  if (
+    !Number.isInteger(seconds) ||
+    seconds < MIN_ROUND_SECONDS ||
+    seconds > MAX_ROUND_SECONDS
+  ) {
+    throw new Error(
+      `单局时长必须是 ${MIN_ROUND_SECONDS}–${MAX_ROUND_SECONDS} 秒的整数`
+    );
+  }
+  return seconds;
 }
 
 function calculateAge(birthDate, now = new Date()) {
@@ -396,10 +419,12 @@ export class GameManager {
     name,
     bestOf = 3,
     difficulty = "hard",
+    roundSeconds = ROUND_SECONDS,
     password = ""
   }) {
     const playerName = cleanName(name);
     const parsedBestOf = Number(bestOf);
+    const parsedRoundSeconds = normalizeRoundSeconds(roundSeconds);
     if (!sessionId || !socketId || playerName.length < 1) {
       throw new Error("请输入昵称");
     }
@@ -419,7 +444,7 @@ export class GameManager {
         bestOf: parsedBestOf,
         winsNeeded: Math.floor(parsedBestOf / 2) + 1,
         maxGuesses: MAX_GUESSES,
-        roundSeconds: ROUND_SECONDS,
+        roundSeconds: parsedRoundSeconds,
         revealSeconds: ROUND_REVEAL_SECONDS,
         difficulty
       },
@@ -520,6 +545,7 @@ export class GameManager {
         ).length,
         bestOf: room.settings.bestOf,
         difficulty: room.settings.difficulty,
+        roundSeconds: room.settings.roundSeconds,
         roundNumber: room.roundNumber,
         createdAt: room.createdAt
       }));
@@ -534,6 +560,7 @@ export class GameManager {
       connected: true,
       wins: 0,
       attempts: 0,
+      surrendered: false,
       guesses: [],
       guessedPlayerIds: new Set(),
       isBot: false,
@@ -606,10 +633,10 @@ export class GameManager {
     return this.searchablePlayers;
   }
 
-  updateSettings({ code, sessionId, bestOf, difficulty }) {
+  updateSettings({ code, sessionId, bestOf, difficulty, roundSeconds }) {
     const room = this.getRoom(code);
-    if (room.hostSessionId !== sessionId) throw new Error("仅房主可以修改赛制");
-    if (room.phase !== "lobby") throw new Error("对局开始后不能修改赛制");
+    if (room.hostSessionId !== sessionId) throw new Error("仅房主可以修改房间设置");
+    if (room.phase !== "lobby") throw new Error("对局开始后不能修改房间设置");
     let changed = false;
     if (bestOf !== undefined) {
       const parsedBestOf = Number(bestOf);
@@ -623,6 +650,10 @@ export class GameManager {
       room.settings.difficulty = difficulty;
       room.answerDeck = [];
       room.answerDeckDifficulty = null;
+      changed = true;
+    }
+    if (roundSeconds !== undefined) {
+      room.settings.roundSeconds = normalizeRoundSeconds(roundSeconds);
       changed = true;
     }
     if (!changed) throw new Error("没有可修改的设置");
@@ -690,6 +721,7 @@ export class GameManager {
     room.roundResult = null;
     for (const player of room.players.values()) {
       player.attempts = 0;
+      player.surrendered = false;
       player.guesses = [];
       player.guessedPlayerIds = new Set();
       player.nextBotGuessAt = player.isBot
@@ -715,6 +747,7 @@ export class GameManager {
       throw new Error("你不在该房间");
     }
     if (!roomPlayer.connected) throw new Error("连接已断开");
+    if (roomPlayer.surrendered) throw new Error("你已投降本局");
     if (roomPlayer.attempts >= room.settings.maxGuesses) throw new Error("你的机会已用完");
     const guessedPlayer = this.playersById.get(playerId);
     if (!guessedPlayer) throw new Error("选手不在数据库中");
@@ -740,12 +773,48 @@ export class GameManager {
       this.endRound(room, sessionId, "correct");
     } else if (
       [...room.players.values()].every(
-        (player) => player.attempts >= room.settings.maxGuesses
+        (player) =>
+          player.surrendered ||
+          player.attempts >= room.settings.maxGuesses
       )
     ) {
       this.endRound(room, null, "exhausted");
     }
     return { room, isCorrect };
+  }
+
+  surrenderRound({ code, sessionId }) {
+    const room = this.getRoom(code);
+    if (room.phase !== "playing") throw new Error("本局已经结束");
+    if (this.now() >= room.deadline) {
+      this.endRound(room, null, "timeout");
+      throw new Error("本局时间已到");
+    }
+    const roomPlayer = room.players.get(sessionId);
+    if (!roomPlayer) {
+      if (room.spectators.has(sessionId)) {
+        throw new Error("观战玩家不能投降");
+      }
+      throw new Error("你不在该房间");
+    }
+    if (roomPlayer.isBot) throw new Error("机器人不能主动投降");
+    if (!roomPlayer.connected) throw new Error("连接已断开");
+    if (roomPlayer.surrendered) throw new Error("你已投降本局");
+
+    roomPlayer.surrendered = true;
+    roomPlayer.nextBotGuessAt = null;
+    room.updatedAt = this.now();
+
+    if (
+      [...room.players.values()].every(
+        (player) =>
+          player.surrendered ||
+          player.attempts >= room.settings.maxGuesses
+      )
+    ) {
+      this.endRound(room, null, "exhausted");
+    }
+    return room;
   }
 
   endRound(room, winnerId, reason) {
@@ -806,6 +875,7 @@ export class GameManager {
       for (const bot of room.players.values()) {
         if (
           !bot.isBot ||
+          bot.surrendered ||
           bot.attempts >= this.botGuessLimit(room, bot) ||
           bot.nextBotGuessAt === null ||
           now < bot.nextBotGuessAt
@@ -1006,7 +1076,10 @@ export class GameManager {
         botDifficulty: player.botDifficulty,
         wins: player.wins,
         attempts: player.attempts,
-        guessesRemaining: room.settings.maxGuesses - player.attempts,
+        surrendered: player.surrendered,
+        guessesRemaining: player.surrendered
+          ? 0
+          : room.settings.maxGuesses - player.attempts,
         guesses:
           isSpectator || player.id === viewerSessionId
             ? player.guesses
@@ -1033,6 +1106,7 @@ export const internals = {
   createPasswordRecord,
   verifyPassword,
   normalizeRoomCode,
+  normalizeRoundSeconds,
   chooseSecret,
   buildAnswerDeck,
   historicalTeams,

@@ -7,6 +7,10 @@ import {
   EMPTY_ROOM_GRACE_MS,
   GAME_DIFFICULTIES,
   GameManager,
+  MAX_PLAYERS,
+  MAX_ROUND_SECONDS,
+  MIN_ROUND_SECONDS,
+  ROUND_SECONDS,
   ROUND_REVEAL_SECONDS,
   comparePlayers,
   internals
@@ -197,6 +201,106 @@ test("room requires 2 players and a correct guess wins the round", () => {
   assert.equal(result.isCorrect, true);
   assert.equal(room.phase, "round-end");
   assert.equal(room.players.get("one").wins, 1);
+});
+
+test("rooms accept six players and reject a seventh", () => {
+  const manager = new GameManager(PLAYERS);
+  const room = manager.createRoom({
+    sessionId: "player-1",
+    socketId: "socket-1",
+    name: "Player 1"
+  });
+
+  for (let index = 2; index < MAX_PLAYERS; index += 1) {
+    manager.joinRoom({
+      code: room.code,
+      sessionId: `player-${index}`,
+      socketId: `socket-${index}`,
+      name: `Player ${index}`
+    });
+  }
+
+  assert.equal(MAX_PLAYERS, 6);
+  assert.equal(manager.listJoinableRooms()[0].maxPlayers, 6);
+  manager.joinRoom({
+    code: room.code,
+    sessionId: "player-6",
+    socketId: "socket-6",
+    name: "Player 6"
+  });
+  assert.equal(room.players.size, 6);
+  assert.equal(manager.listJoinableRooms().length, 0);
+  assert.throws(
+    () =>
+      manager.joinRoom({
+        code: room.code,
+        sessionId: "player-7",
+        socketId: "socket-7",
+        name: "Player 7"
+      }),
+    /房间已满/
+  );
+});
+
+test("host can customize round duration while the default remains 90 seconds", () => {
+  let now = Date.parse("2026-07-23T00:00:00Z");
+  const manager = new GameManager(PLAYERS, { now: () => now, random: () => 0 });
+  const room = manager.createRoom({
+    sessionId: "one",
+    socketId: "socket-one",
+    name: "Alpha"
+  });
+  manager.joinRoom({
+    code: room.code,
+    sessionId: "two",
+    socketId: "socket-two",
+    name: "Bravo"
+  });
+
+  assert.equal(ROUND_SECONDS, 90);
+  assert.equal(room.settings.roundSeconds, 90);
+  assert.throws(
+    () =>
+      manager.updateSettings({
+        code: room.code,
+        sessionId: "two",
+        roundSeconds: 120
+      }),
+    /仅房主/
+  );
+  for (const roundSeconds of [
+    MIN_ROUND_SECONDS - 1,
+    MAX_ROUND_SECONDS + 1,
+    90.5
+  ]) {
+    assert.throws(
+      () =>
+        manager.updateSettings({
+          code: room.code,
+          sessionId: "one",
+          roundSeconds
+        }),
+      /单局时长/
+    );
+  }
+
+  manager.updateSettings({
+    code: room.code,
+    sessionId: "one",
+    roundSeconds: 150
+  });
+  manager.startSeries({ code: room.code, sessionId: "one" });
+  assert.equal(room.settings.roundSeconds, 150);
+  assert.equal(room.deadline, now + 150_000);
+  assert.throws(
+    () =>
+      manager.updateSettings({
+        code: room.code,
+        sessionId: "one",
+        roundSeconds: 180
+      }),
+    /对局开始后/
+  );
 });
 
 test("password rooms are listed without exposing credentials and reject wrong passwords", () => {
@@ -494,7 +598,17 @@ test("host can add all three bot difficulties", () => {
     bots.map((bot) => bot.name),
     ["dank1ng_bot", "advent_bot", "玩机器_bot"]
   );
-  assert.equal(room.players.size, 4);
+  manager.addBot({
+    code: room.code,
+    sessionId: "one",
+    difficulty: "dank1ng_bot"
+  });
+  manager.addBot({
+    code: room.code,
+    sessionId: "one",
+    difficulty: "advent_bot"
+  });
+  assert.equal(room.players.size, 6);
   assert.throws(
     () =>
       manager.addBot({
@@ -843,6 +957,82 @@ test("eight misses by every player end the round as a draw", () => {
   assert.equal(room.phase, "round-end");
   assert.equal(room.roundResult.reason, "exhausted");
   assert.equal(room.roundResult.winnerId, null);
+});
+
+test("surrender only removes that player from the current round", () => {
+  let now = Date.parse("2026-07-23T00:00:00Z");
+  const manager = new GameManager(PLAYERS, { now: () => now, random: () => 0 });
+  const room = manager.createRoom({
+    sessionId: "one",
+    socketId: "socket-one",
+    name: "Alpha"
+  });
+  manager.joinRoom({
+    code: room.code,
+    sessionId: "two",
+    socketId: "socket-two",
+    name: "Bravo"
+  });
+  manager.startSeries({ code: room.code, sessionId: "one" });
+
+  manager.surrenderRound({ code: room.code, sessionId: "one" });
+  assert.equal(room.phase, "playing");
+  assert.equal(room.players.get("one").surrendered, true);
+  assert.equal(room.players.get("one").wins, 0);
+  assert.equal(room.players.get("two").wins, 0);
+  assert.equal(
+    manager.serialize(room, "one").players.find((player) => player.id === "one")
+      .guessesRemaining,
+    0
+  );
+  assert.throws(
+    () =>
+      manager.submitGuess({
+        code: room.code,
+        sessionId: "one",
+        playerId: room.secretId
+      }),
+    /已投降/
+  );
+
+  const result = manager.submitGuess({
+    code: room.code,
+    sessionId: "two",
+    playerId: room.secretId
+  });
+  assert.equal(result.isCorrect, true);
+  assert.equal(room.players.get("one").wins, 0);
+  assert.equal(room.players.get("two").wins, 1);
+
+  now += ROUND_REVEAL_SECONDS * 1000;
+  manager.tick();
+  assert.equal(room.phase, "playing");
+  assert.equal(room.players.get("one").surrendered, false);
+  assert.equal(room.players.get("one").guesses.length, 0);
+});
+
+test("a round ends as a draw when every player surrenders", () => {
+  const manager = new GameManager(PLAYERS, { random: () => 0 });
+  const room = manager.createRoom({
+    sessionId: "one",
+    socketId: "socket-one",
+    name: "Alpha"
+  });
+  manager.joinRoom({
+    code: room.code,
+    sessionId: "two",
+    socketId: "socket-two",
+    name: "Bravo"
+  });
+  manager.startSeries({ code: room.code, sessionId: "one" });
+
+  manager.surrenderRound({ code: room.code, sessionId: "one" });
+  manager.surrenderRound({ code: room.code, sessionId: "two" });
+  assert.equal(room.phase, "round-end");
+  assert.equal(room.roundResult.reason, "exhausted");
+  assert.equal(room.roundResult.winnerId, null);
+  assert.equal(room.players.get("one").wins, 0);
+  assert.equal(room.players.get("two").wins, 0);
 });
 
 test("deadline is enforced by the server", () => {

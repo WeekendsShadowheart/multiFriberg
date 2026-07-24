@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "A real-time 2-4 player Counter-Strike player guessing game.",
+  "description": "A real-time 2-6 player Counter-Strike player guessing game.",
   "scripts": {
     "dev": "node --watch server.js",
     "start": "node server.js",

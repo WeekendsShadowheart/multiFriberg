@@ -148,6 +148,10 @@ try {
     .waitFor({ state: "detached" });
   await host.locator('input[name="lobbyDifficulty"][value="easy"]').check();
   await host.getByText("简单 · 先到 2 胜", { exact: true }).waitFor();
+  await host.locator("#round-seconds").fill("120");
+  await host.locator("#round-duration-form button[type='submit']").click();
+  await host.locator("#round-seconds").waitFor();
+  assert.equal(await host.locator("#round-seconds").inputValue(), "120");
   await host.locator("#bot-difficulty").selectOption("advent_bot");
   await host.locator("#bot-difficulty").focus();
 
@@ -160,8 +164,9 @@ try {
   await guest.locator("#join-form input[name='code']").fill(roomCode);
   await guest.locator("#join-form input[name='password']").fill("major2026");
   await guest.locator("#join-form button[type='submit']").click();
-  await guest.getByText("3 / 4 已加入").waitFor();
-  await host.getByText("3 / 4 已加入").waitFor();
+  await guest.getByText("3 / 6 已加入").waitFor();
+  await host.getByText("3 / 6 已加入").waitFor();
+  assert.equal((await guest.locator(".duration-value").textContent()).trim(), "120 秒");
   assert.equal(await host.locator("#bot-difficulty").inputValue(), "advent_bot");
   assert.equal(
     await host.evaluate(() => document.activeElement?.id),
@@ -194,12 +199,17 @@ try {
   await host.setViewportSize({ width: 1440, height: 1000 });
 
   await host.locator('[data-bot-id]').click();
-  await host.getByText("2 / 4 已加入").waitFor();
-  await guest.getByText("2 / 4 已加入").waitFor();
+  await host.getByText("2 / 6 已加入").waitFor();
+  await guest.getByText("2 / 6 已加入").waitFor();
 
   await host.locator("#start-game").click();
   await host.locator("#player-search").waitFor();
   await guest.locator("#round-timer").waitFor();
+  const initialRoundSeconds = Number(await host.locator("#timer-value").textContent());
+  assert.ok(
+    initialRoundSeconds <= 120 && initialRoundSeconds >= 118,
+    "custom round duration was not applied"
+  );
 
   await spectator.goto(baseUrl, { waitUntil: "networkidle" });
   const listedRoom = spectator.locator(
@@ -275,6 +285,26 @@ try {
     { active: true, sameNode: true, selectionStart: 1, selectionEnd: 1 },
     "remote game updates replaced or interrupted the host search"
   );
+  guest.once("dialog", (dialog) => dialog.accept());
+  await guest.locator("#surrender-round").click();
+  await guest.getByText("你已退出本局", { exact: false }).waitFor();
+  await host
+    .locator(".intel-player")
+    .filter({ hasText: "Bravo" })
+    .getByText("已投降", { exact: true })
+    .waitFor();
+  assert.deepEqual(
+    await host.locator("#player-search").evaluate((input) => ({
+      active: document.activeElement === input,
+      sameNode: window.__playerSearchNode === input,
+      value: input.value,
+      selectionStart: input.selectionStart,
+      selectionEnd: input.selectionEnd
+    })),
+    { active: true, sameNode: true, value: "twi", selectionStart: 1, selectionEnd: 1 },
+    "remote surrender replaced or interrupted the host search"
+  );
+  assert.equal(await guest.locator("#player-search").isDisabled(), true);
   await host.getByText("Twistzz", { exact: true }).waitFor();
   await host.getByText("Twistzz", { exact: true }).click();
   await host.locator("#guess-form button[type='submit']").click();
@@ -323,7 +353,6 @@ try {
   }
 
   await submitGuessBatch(host, roomCode, automaticGuessIds.slice(0, 7));
-  await submitGuessBatch(guest, roomCode, automaticGuessIds.slice(7, 15));
   await host.locator(".answer-overlay").waitFor({ timeout: 5_000 });
   await guest.locator(".answer-overlay").waitFor({ timeout: 5_000 });
   assert.equal(await host.locator(".answer-details > div").count(), 6);

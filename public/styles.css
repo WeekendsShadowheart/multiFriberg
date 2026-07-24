@@ -470,6 +470,17 @@ fieldset {
   background: #62e6ce;
 }
 
+.button-danger {
+  color: #fff4f2;
+  border-color: rgba(255, 107, 95, 0.55);
+  background: rgba(255, 107, 95, 0.14);
+}
+
+.button-danger:hover:not(:disabled) {
+  border-color: var(--red);
+  background: rgba(255, 107, 95, 0.25);
+}
+
 .button-quiet {
   color: var(--muted);
   border-color: var(--line);
@@ -654,7 +665,7 @@ fieldset {
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  grid-template-columns: repeat(4, minmax(105px, 1fr));
+  grid-template-columns: repeat(var(--score-player-count, 1), minmax(105px, 1fr));
   overflow-x: auto;
 }
 
@@ -815,9 +826,38 @@ fieldset {
   white-space: normal;
 }
 
+.duration-control {
+  display: grid;
+  width: min(300px, 100%);
+  grid-template-columns: minmax(90px, 1fr) 92px;
+  gap: 10px;
+  align-items: end;
+}
+
+.duration-control label {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.duration-control input {
+  min-width: 0;
+}
+
+.duration-control .button {
+  min-height: 43px;
+}
+
+.duration-value {
+  min-width: 120px;
+  color: var(--yellow);
+  font-size: 18px;
+  text-align: right;
+}
+
 .fixed-rules {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   margin: 28px 0;
   border: 1px solid var(--line);
 }
@@ -829,7 +869,7 @@ fieldset {
   border-right: 1px solid var(--line);
 }
 
-.fixed-rules div:last-child {
+.fixed-rules div:nth-child(2n) {
   border: 0;
 }
 
@@ -1239,6 +1279,11 @@ fieldset {
   font-size: 22px;
 }
 
+.attempt-counter b.is-surrendered {
+  color: var(--red);
+  font-size: 13px;
+}
+
 .attempt-counter small {
   color: var(--faint);
   font-size: 12px;
@@ -1291,6 +1336,13 @@ fieldset {
   background: var(--surface-3);
 }
 
+.round-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 106px;
+  gap: 10px;
+  align-items: end;
+}
+
 .guess-control {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 140px;
@@ -1304,6 +1356,17 @@ fieldset {
 
 .guess-button {
   width: 100%;
+}
+
+.surrender-button {
+  width: 100%;
+}
+
+.surrender-button:disabled {
+  color: var(--red);
+  border-color: rgba(255, 107, 95, 0.4);
+  background: rgba(255, 107, 95, 0.08);
+  opacity: 1;
 }
 
 .input-note {
@@ -1544,6 +1607,11 @@ tr:last-child td {
 .intel-player-head > span {
   color: var(--muted);
   font-size: 9px;
+}
+
+.intel-player-head > span.is-surrendered {
+  color: var(--red);
+  font-weight: 800;
 }
 
 .intel-guesses {
@@ -1901,6 +1969,10 @@ html[data-theme="light"] .score-player.is-me {
     display: grid;
   }
 
+  .duration-control {
+    width: 100%;
+  }
+
   .bot-controls,
   .bot-action {
     grid-template-columns: 1fr;
@@ -1936,8 +2008,12 @@ html[data-theme="light"] .score-player.is-me {
     height: 50px;
   }
 
-  .guess-control {
+  .round-actions {
     grid-template-columns: 1fr;
+  }
+
+  .guess-control {
+    grid-template-columns: minmax(0, 1fr) 118px;
   }
 
   .guess-history table {
