@@ -97,6 +97,45 @@ Render Web Service 原生支持 WebSocket，适合当前 Socket.IO 架构。
 当前仓库附带的 `deploy/nginx-weekends.conf` 已将 `47.123.4.244` 配置为
 `server_name`，服务器项目目录为 `/opt/weekends`。
 
+### 服务器目录未使用 Git
+
+当前 `/opt/weekends` 若没有 `.git`，请在开发机项目目录运行：
+
+```bash
+rsync -az \
+  --exclude node_modules \
+  --exclude data/.import-cache \
+  --exclude test-artifacts \
+  --exclude .git \
+  --exclude .env \
+  ./ root@47.123.4.244:/opt/weekends/
+```
+
+该命令不会使用 `--delete`，也不会覆盖服务器的 `.env`。
+
+### 服务器无法从 Docker Hub 拉取基础镜像
+
+可在能访问 Docker Hub 的开发机上构建 Linux 镜像并直接传给服务器：
+
+```bash
+docker build --platform linux/amd64 -t multifriberg:latest .
+docker save multifriberg:latest |
+  gzip |
+  ssh root@47.123.4.244 'gunzip | docker load'
+```
+
+然后在服务器上跳过构建并启动已导入的镜像：
+
+```bash
+cd /opt/weekends
+PUBLIC_ORIGIN=http://47.123.4.244 docker compose up -d --no-build --force-recreate
+curl --fail http://127.0.0.1:3000/api/health
+docker compose logs --tail=100 game
+```
+
+若服务器的 `uname -m` 返回 `aarch64`，构建时把 `linux/amd64` 改为
+`linux/arm64`。
+
 ## 数据更新
 
 数据导入不需要在生产容器中运行。建议在开发机更新、校验后提交 `data/players.json`：

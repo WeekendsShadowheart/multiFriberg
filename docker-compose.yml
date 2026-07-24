@@ -1,5 +1,6 @@
 services:
   game:
+    image: multifriberg:latest
     build: .
     restart: unless-stopped
     environment:
