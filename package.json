@@ -1,0 +1,27 @@
+{
+  "name": "multifriberg",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A real-time 2-4 player Counter-Strike player guessing game.",
+  "scripts": {
+    "dev": "node --watch server.js",
+    "start": "node server.js",
+    "test": "node --test",
+    "test:e2e": "node tests/e2e.mjs",
+    "data:import": "node scripts/import-liquipedia.mjs",
+    "data:check": "node scripts/check-data.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "compression": "^1.8.1",
+    "express": "^5.1.0",
+    "helmet": "^8.1.0",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "playwright": "^1.61.1"
+  }
+}

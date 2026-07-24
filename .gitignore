@@ -1,0 +1,8 @@
+node_modules/
+.env
+.DS_Store
+npm-debug.log*
+data/.import-cache/
+coverage/
+test-artifacts/
+public/assets/arena-bg.png

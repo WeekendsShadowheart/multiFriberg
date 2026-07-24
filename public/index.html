@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b0e11">
+    <meta
+      name="description"
+      content="2-4 人实时 Counter-Strike 职业选手猜谜对战"
+    >
+    <title>MultiFriberg</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <div class="ambient" aria-hidden="true"></div>
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="MultiFriberg 首页">
+        <span class="brand-mark" aria-hidden="true">MF</span>
+        <span class="brand-name"><span>Multi</span><strong>Friberg</strong></span>
+      </a>
+      <div class="header-actions">
+        <button
+          class="theme-toggle"
+          id="theme-toggle"
+          type="button"
+          title="切换为亮色"
+          aria-label="切换为亮色"
+        >☀</button>
+        <div class="connection" id="connection-status">
+          <span class="connection-dot"></span>
+          <span>正在连接</span>
+        </div>
+      </div>
+    </header>
+    <main id="app" class="app-shell" aria-live="polite"></main>
+    <div id="toast-region" class="toast-region" aria-live="assertive"></div>
+    <script src="/socket.io/socket.io.js"></script>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
