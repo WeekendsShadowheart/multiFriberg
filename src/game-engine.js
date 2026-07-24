@@ -538,6 +538,7 @@ export class GameManager {
       guessedPlayerIds: new Set(),
       isBot: false,
       botDifficulty: null,
+      botInstanceNumber: null,
       nextBotGuessAt: null
     };
   }
@@ -549,22 +550,28 @@ export class GameManager {
     if (room.players.size >= MAX_PLAYERS) throw new Error("房间已满");
     const definition = BOT_DIFFICULTIES[difficulty];
     if (!definition) throw new Error("无效的机器人难度");
-    const duplicate = [...room.players.values()].some(
-      (player) =>
-        player.botDifficulty === difficulty ||
-        player.name.toLocaleLowerCase() === definition.name.toLocaleLowerCase()
+    const usedInstanceNumbers = new Set(
+      [...room.players.values()]
+        .filter((player) => player.botDifficulty === difficulty)
+        .map((player) => player.botInstanceNumber || 1)
     );
-    if (duplicate) throw new Error(`${definition.name} 已经在房间中`);
+    let instanceNumber = 1;
+    while (usedInstanceNumbers.has(instanceNumber)) instanceNumber += 1;
+    const botName =
+      instanceNumber === 1
+        ? definition.name
+        : `${definition.name} #${instanceNumber}`;
 
     const botId = `bot:${crypto.randomUUID()}`;
     const bot = this.createLobbyPlayer(
       botId,
       null,
-      definition.name,
+      botName,
       room.players.size
     );
     bot.isBot = true;
     bot.botDifficulty = difficulty;
+    bot.botInstanceNumber = instanceNumber;
     bot.connected = true;
     room.players.set(botId, bot);
     room.updatedAt = this.now();

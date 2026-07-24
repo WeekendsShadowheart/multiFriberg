@@ -506,6 +506,61 @@ test("host can add all three bot difficulties", () => {
   );
 });
 
+test("host can add repeated bot difficulties as independent instances", () => {
+  const manager = new GameManager(PLAYERS);
+  const room = manager.createRoom({
+    sessionId: "one",
+    socketId: "socket-one",
+    name: "Alpha"
+  });
+
+  manager.addBot({
+    code: room.code,
+    sessionId: "one",
+    difficulty: "dank1ng_bot"
+  });
+  manager.addBot({
+    code: room.code,
+    sessionId: "one",
+    difficulty: "dank1ng_bot"
+  });
+  manager.addBot({
+    code: room.code,
+    sessionId: "one",
+    difficulty: "dank1ng_bot"
+  });
+
+  const bots = [...room.players.values()].filter((player) => player.isBot);
+  assert.deepEqual(
+    bots.map((bot) => bot.name),
+    ["dank1ng_bot", "dank1ng_bot #2", "dank1ng_bot #3"]
+  );
+  assert.equal(new Set(bots.map((bot) => bot.id)).size, 3);
+  assert.equal(
+    bots.every((bot) => bot.botDifficulty === "dank1ng_bot"),
+    true
+  );
+
+  manager.removeBot({
+    code: room.code,
+    sessionId: "one",
+    botId: bots[1].id
+  });
+  manager.addBot({
+    code: room.code,
+    sessionId: "one",
+    difficulty: "dank1ng_bot"
+  });
+  assert.deepEqual(
+    new Set(
+      [...room.players.values()]
+        .filter((player) => player.isBot)
+        .map((bot) => bot.name)
+    ),
+    new Set(["dank1ng_bot", "dank1ng_bot #2", "dank1ng_bot #3"])
+  );
+});
+
 test("bots use the random strategy through the normal guessing flow", () => {
   let now = Date.parse("2026-07-23T00:00:00Z");
   const manager = new GameManager(PLAYERS, { now: () => now, random: () => 0 });

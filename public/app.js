@@ -216,6 +216,76 @@ function render({ preserveInteraction = true } = {}) {
   restoreInteractionState(interaction);
 }
 
+function isRemoteGuessUpdate(previousState, nextState) {
+  if (
+    !previousState ||
+    previousState.phase !== "playing" ||
+    nextState.phase !== "playing" ||
+    previousState.roundNumber !== nextState.roundNumber ||
+    previousState.me !== nextState.me ||
+    previousState.isSpectator ||
+    nextState.isSpectator
+  ) {
+    return false;
+  }
+
+  const previousMe = previousState.players.find(
+    (player) => player.id === previousState.me
+  );
+  const nextMe = nextState.players.find((player) => player.id === nextState.me);
+  if (!previousMe || !nextMe || previousMe.attempts !== nextMe.attempts) {
+    return false;
+  }
+
+  if (
+    previousState.players.length !== nextState.players.length ||
+    previousState.spectators.length !== nextState.spectators.length
+  ) {
+    return false;
+  }
+
+  const previousPlayers = new Map(
+    previousState.players.map((player) => [player.id, player])
+  );
+  const stablePlayers = nextState.players.every((player) => {
+    const previous = previousPlayers.get(player.id);
+    return (
+      previous &&
+      previous.name === player.name &&
+      previous.connected === player.connected &&
+      previous.wins === player.wins &&
+      previous.isBot === player.isBot &&
+      previous.botDifficulty === player.botDifficulty
+    );
+  });
+  const previousSpectators = new Map(
+    previousState.spectators.map((spectator) => [
+      spectator.id,
+      spectator.connected
+    ])
+  );
+  const stableSpectators = nextState.spectators.every(
+    (spectator) =>
+      previousSpectators.get(spectator.id) === spectator.connected
+  );
+  const remoteGuessChanged = nextState.players.some((player) => {
+    if (player.id === nextState.me) return false;
+    return previousPlayers.get(player.id)?.attempts !== player.attempts;
+  });
+
+  return stablePlayers && stableSpectators && remoteGuessChanged;
+}
+
+function patchRemoteGuessUpdate(state) {
+  const intelList = app.querySelector(".intel-list");
+  const search = app.querySelector("#player-search");
+  if (!intelList || !search) return false;
+  intelList.innerHTML = state.players
+    .map((player) => renderIntelPlayer(player, state))
+    .join("");
+  return true;
+}
+
 function renderEntry() {
   const savedName = escapeHtml(localStorage.getItem(NAME_KEY) || "");
   return `
@@ -629,13 +699,8 @@ function renderLobby(state) {
 }
 
 function renderBotControls(state) {
-  const occupiedDifficulties = new Set(
-    state.players.filter((player) => player.isBot).map((player) => player.botDifficulty)
-  );
-  const available = Object.entries(botDifficultyLabels).filter(
-    ([difficulty]) => !occupiedDifficulties.has(difficulty)
-  );
-  const disabled = state.players.length >= 4 || available.length === 0;
+  const available = Object.entries(botDifficultyLabels);
+  const disabled = state.players.length >= 4;
   return `
     <form class="bot-controls" id="bot-form">
       <div>
@@ -1399,9 +1464,11 @@ socket.on("connect", async () => {
 socket.on("disconnect", () => setConnection(false));
 
 socket.on("room:state", (state) => {
+  const previousState = roomState;
   const previousRoundNumber = roomState?.roundNumber;
   const roundChanged =
     previousRoundNumber !== undefined && state.roundNumber !== previousRoundNumber;
+  const canPatchRemoteGuess = isRemoteGuessUpdate(previousState, state);
   roomState = state;
   if (roundChanged) {
     selectedPlayer = null;
@@ -1414,7 +1481,9 @@ socket.on("room:state", (state) => {
     state.spectators.find((spectator) => spectator.id === state.me);
   rememberRoom(state.code, me?.name || "");
   directoryRoomCode = null;
-  render({ preserveInteraction: !roundChanged });
+  if (!canPatchRemoteGuess || !patchRemoteGuessUpdate(state)) {
+    render({ preserveInteraction: !roundChanged });
+  }
 });
 
 themeToggle?.addEventListener("click", toggleTheme);

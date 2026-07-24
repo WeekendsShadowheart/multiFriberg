@@ -134,6 +134,18 @@ try {
   await host.locator("#bot-difficulty").selectOption("玩机器_bot");
   await host.locator("#bot-form button[type='submit']").click();
   await host.locator(".roster-player.is-bot").getByText("玩机器_bot", { exact: true }).waitFor();
+  await host.locator("#bot-difficulty").selectOption("玩机器_bot");
+  await host.locator("#bot-form button[type='submit']").click();
+  await host
+    .locator(".roster-player.is-bot")
+    .getByText("玩机器_bot #2", { exact: true })
+    .waitFor();
+  assert.equal(await host.locator(".roster-player.is-bot").count(), 2);
+  await host.locator('[data-bot-id]').last().click();
+  await host
+    .locator(".roster-player.is-bot")
+    .getByText("玩机器_bot #2", { exact: true })
+    .waitFor({ state: "detached" });
   await host.locator('input[name="lobbyDifficulty"][value="easy"]').check();
   await host.getByText("简单 · 先到 2 胜", { exact: true }).waitFor();
   await host.locator("#bot-difficulty").selectOption("advent_bot");
@@ -227,6 +239,9 @@ try {
   await host.locator("#player-search").fill("twi");
   await host.getByText("Twistzz", { exact: true }).waitFor();
   await host.locator("#player-search").evaluate((input) => input.setSelectionRange(1, 1));
+  await host.evaluate(() => {
+    window.__playerSearchNode = document.querySelector("#player-search");
+  });
   const unrestrictedGuess = await guest.evaluate(
     async ({ code, playerId }) => {
       const client = window.io({ transports: ["websocket", "polling"] });
@@ -253,11 +268,12 @@ try {
   assert.deepEqual(
     await host.locator("#player-search").evaluate((input) => ({
       active: document.activeElement === input,
+      sameNode: window.__playerSearchNode === input,
       selectionStart: input.selectionStart,
       selectionEnd: input.selectionEnd
     })),
-    { active: true, selectionStart: 1, selectionEnd: 1 },
-    "remote game updates interrupted the host search"
+    { active: true, sameNode: true, selectionStart: 1, selectionEnd: 1 },
+    "remote game updates replaced or interrupted the host search"
   );
   await host.getByText("Twistzz", { exact: true }).waitFor();
   await host.getByText("Twistzz", { exact: true }).click();
